@@ -73,6 +73,8 @@ class SecurityDefinitionsTest extends TestCase
 
         $config = config('l5-swagger.documentations.default');
 
+        // Classic mode adds the settings to the saved file whatever the swagger-php version.
+        $config['scanOptions']['mode'] = 'classic';
         $config['securityDefinitions']['securitySchemes'] = $securitySchemes;
         $config['securityDefinitions']['security'] = $security;
 
@@ -84,6 +86,7 @@ class SecurityDefinitionsTest extends TestCase
             'defaults' => config('l5-swagger.defaults'),
         ]]);
 
+        $this->makeGenerator();
         $this->generator->generateDocs();
 
         $this->assertTrue($fileSystem->exists($this->jsonDocsFile()));
@@ -104,6 +107,10 @@ class SecurityDefinitionsTest extends TestCase
     #[DataProvider('provideModes')]
     public function testItKeepsASchemeOnlyTheSecuritySettingReferences(string $mode, bool $keepsUnreferenced): void
     {
+        if ($mode !== 'classic' && $this->supportsDocuments()) {
+            $this->markTestSkipped('From swagger-php 7.12 the settings go into the build, see testTheSettingsGoIntoTheBuild()');
+        }
+
         $this->setAnnotationsPath();
 
         $config = config('l5-swagger.documentations.default');
@@ -138,6 +145,85 @@ class SecurityDefinitionsTest extends TestCase
     {
         yield 'classic' => ['classic', true];
         yield 'hybrid' => ['hybrid', false];
+    }
+
+    public function testTheSettingsGoIntoTheBuild(): void
+    {
+        $this->requireDocumentSupport();
+        $this->setAnnotationsPath();
+        $this->setScanOptions(['mode' => 'spec'], __DIR__.'/../storage/annotations/Spec', null, [
+            'securityDefinitions' => [
+                'securitySchemes' => [
+                    'api_key' => ['type' => 'apiKey', 'name' => 'api_key', 'in' => 'header'],
+                    'unused' => ['type' => 'http', 'scheme' => 'basic'],
+                ],
+                'security' => [['api_key' => []], []],
+            ],
+        ]);
+
+        $this->generator->generateDocs();
+
+        $documentation = json_decode((new Filesystem())->get($this->jsonDocsFile()), true);
+
+        // The build's own version, not the one the settings are read in.
+        $this->assertSame('3.0.0', $documentation['openapi']);
+        $this->assertSame([['api_key' => []]], $documentation['security']);
+        // A declared scheme is kept although nothing references it.
+        $this->assertSame(['api_key', 'unused'], array_keys($documentation['components']['securitySchemes']));
+    }
+
+    public function testTheAttributesSecurityWinsOverTheSetting(): void
+    {
+        $this->requireDocumentSupport();
+        $this->setAnnotationsPath();
+        $this->setScanOptions(['mode' => 'hybrid'], null, null, [
+            'securityDefinitions' => [
+                'securitySchemes' => [
+                    'api_key' => ['type' => 'apiKey', 'name' => 'api_key', 'in' => 'header'],
+                ],
+                'security' => [['api_key' => []]],
+            ],
+        ]);
+
+        $this->generator->generateDocs();
+
+        $documentation = json_decode((new Filesystem())->get($this->jsonDocsFile()), true);
+
+        $this->assertSame([['oauth2' => ['read:oauth2']]], $documentation['security']);
+        $this->assertArrayHasKey('api_key', $documentation['components']['securitySchemes']);
+    }
+
+    /**
+     * @param  array<string,mixed>  $schemes
+     * @param  array<int|string,mixed>  $security
+     * @param  array<string,mixed>|null  $expected
+     */
+    #[DataProvider('provideSettingsAsDocument')]
+    public function testItWritesTheSettingsAsADocument(array $schemes, array $security, ?array $expected): void
+    {
+        $this->assertSame($expected, (new SecurityDefinitions($schemes, $security))->toDocument('3.1.0'));
+    }
+
+    public static function provideSettingsAsDocument(): \Generator
+    {
+        $apiKey = ['type' => 'apiKey', 'name' => 'api_key', 'in' => 'header'];
+
+        yield 'empty' => [[], [], null];
+        yield 'empty entries' => [[[]], [[]], null];
+        yield 'requirements' => [
+            ['api_key' => $apiKey],
+            [['api_key' => []], [], ['oauth2' => ['read']]],
+            [
+                'openapi' => '3.1.0',
+                'components' => ['securitySchemes' => ['api_key' => $apiKey]],
+                'security' => [['api_key' => []], ['oauth2' => ['read']]],
+            ],
+        ];
+        yield 'one map' => [
+            [],
+            ['api_key' => [], 'oauth2' => ['read']],
+            ['openapi' => '3.1.0', 'security' => [['api_key' => [], 'oauth2' => ['read']]]],
+        ];
     }
 
     /**

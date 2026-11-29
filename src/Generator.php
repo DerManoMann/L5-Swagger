@@ -34,6 +34,12 @@ class Generator
     protected const string SCAN_OPTION_EXCLUDE = 'exclude';
     protected const string SCAN_OPTION_MODE = 'mode';
     protected const string SCAN_OPTION_PLUGINS = 'plugins';
+    protected const string SCAN_OPTION_DOCUMENTS = 'documents';
+
+    /**
+     * The OpenAPI version of a document written from configuration, whatever version the build writes.
+     */
+    protected const string DOCUMENT_VERSION = '3.1.0';
 
     /**
      * @var string|array<string>
@@ -68,6 +74,11 @@ class Generator
     protected ?string $basePath;
 
     protected SecurityDefinitions $security;
+
+    /**
+     * Whether the build added `securityDefinitions` as a document, so the saved file is not rewritten.
+     */
+    protected bool $securityInBuild = false;
 
     /**
      * @var array<string,mixed>
@@ -174,8 +185,9 @@ class Generator
      */
     protected function scanFilesForDocumentation(): self
     {
-        // Checked first, so a plugin is never left out without an error, whichever way the build goes.
+        // Checked first, so a plugin or document is never left out without an error, whichever way the build goes.
         $this->getPlugins();
+        $this->getDocuments();
 
         $builder = $this->createOpenApiBuilder();
 
@@ -195,6 +207,11 @@ class Generator
 
         $builder ??= $this->createDefaultBuilder();
         $result = $builder->addSource($this->createScanFinder())->build();
+
+        // A `builder_factory` sets its own mode, and in classic mode swagger-php ignores the documents.
+        if ($result->openApi() !== null && $this->getDocuments() !== []) {
+            throw new L5SwaggerException('The `documents` scan option requires the `hybrid` or `spec` mode');
+        }
 
         // In classic mode the result holds the OpenApi annotation itself, not a copy: keeping a
         // reference lets populateServers() add the base path to what the result later saves.
@@ -292,6 +309,8 @@ class Generator
         if ($this->basePath !== null) {
             $this->addBasePathServer($builder);
         }
+
+        $this->addDocuments($builder, $this->getDocuments());
 
         return $builder;
     }
@@ -415,14 +434,18 @@ class Generator
             $builder->withAugmenters(static fn (Pipeline $augmenters) => $augmenters->configure($augmenterConfig));
         }
 
-        $schemes = $this->security->referencedSchemes();
-        if ($schemes !== []) {
-            $builder->withAugmenters(static function (Pipeline $augmenters) use ($schemes): void {
-                if ($augmenters->get(Cleanup::class) !== null) {
-                    $augmenters->insert(new KeepSecuritySchemes($schemes), Cleanup::class);
-                }
-            });
+        $security = $this->supportsDocuments() ? $this->security->toDocument(self::DOCUMENT_VERSION) : null;
+        if ($security !== null) {
+            // First, so a `documents` entry's root fields win over its `security`.
+            $builder->withDocument($security);
+            $this->securityInBuild = true;
+            // A scheme declared in the configuration is kept even when nothing references it.
+            $this->keepSecuritySchemes($builder, $this->security->declaredSchemes());
+        } else {
+            $this->keepSecuritySchemes($builder, $this->security->referencedSchemes());
         }
+
+        $this->addDocuments($builder, $this->getDocuments());
 
         if ($mode === Mode::HYBRID) {
             $builder->withGenerator(fn () => $this->createHybridGenerator($generatorConfig));
@@ -433,6 +456,89 @@ class Generator
         }
 
         return $builder;
+    }
+
+    /**
+     * Keep the given security schemes from the augmenters' cleanup.
+     *
+     * @param  Builder  $builder
+     * @param  list<string>  $schemes
+     * @return void
+     */
+    protected function keepSecuritySchemes(Builder $builder, array $schemes): void
+    {
+        if ($schemes !== []) {
+            $builder->withAugmenters(static function (Pipeline $augmenters) use ($schemes): void {
+                if ($augmenters->get(Cleanup::class) !== null) {
+                    $augmenters->insert(new KeepSecuritySchemes($schemes), Cleanup::class);
+                }
+            });
+        }
+    }
+
+    /**
+     * The documents from the `documents` scan option, in the order configured.
+     *
+     * Each entry is the path of a JSON or YAML file, a relative one taken from the application's base
+     * path, or a document as an array. An array without an `openapi` field is read as OpenAPI 3.1, the
+     * version swagger-php reads documents in. Documents are not read in classic mode, and need swagger-php 7.12
+     * or later, where a later document wins over an earlier one.
+     *
+     * @return list<string|array<string,mixed>>
+     *
+     * @throws L5SwaggerException
+     */
+    protected function getDocuments(): array
+    {
+        $documents = $this->scanOptions[self::SCAN_OPTION_DOCUMENTS] ?? [];
+
+        if (! is_array($documents) || ! array_is_list($documents)) {
+            throw new L5SwaggerException('The `documents` scan option must be a list');
+        }
+
+        if ($documents === []) {
+            return [];
+        }
+
+        if (! $this->supportsDocuments()) {
+            throw new L5SwaggerException('The `documents` scan option requires zircote/swagger-php 7.12 or later');
+        }
+
+        if (($this->scanOptions['builder_factory'] ?? null) === null && $this->getMode() === Mode::CLASSIC) {
+            throw new L5SwaggerException('The `documents` scan option requires the `hybrid` or `spec` mode');
+        }
+
+        // A path starting with `/`, `\\`, a drive letter or a stream wrapper is taken as is.
+        return array_map(static fn (mixed $document): string|array => match (true) {
+            is_string($document) => preg_match('#^([a-z][a-z0-9+.-]*:|/|\\\\)#i', $document) === 1 ? $document : base_path($document),
+            is_array($document) => ['openapi' => self::DOCUMENT_VERSION, ...$document],
+            default => throw new L5SwaggerException(
+                'A `documents` entry must be a file path or an array, got '.get_debug_type($document)
+            ),
+        }, $documents);
+    }
+
+    /**
+     * Whether swagger-php reads a document's root fields in every mode and lets a later document win.
+     *
+     * @return bool
+     */
+    protected function supportsDocuments(): bool
+    {
+        // Reflection rather than method_exists(), which static analysis settles for the installed version.
+        return (new \ReflectionClass(Builder::class))->hasMethod('addDocumentRoot');
+    }
+
+    /**
+     * @param  Builder  $builder
+     * @param  list<string|array<string,mixed>>  $documents
+     * @return void
+     */
+    protected function addDocuments(Builder $builder, array $documents): void
+    {
+        foreach ($documents as $document) {
+            $builder->withDocument($document);
+        }
     }
 
     /**
@@ -621,7 +727,9 @@ class Generator
             $this->openApi->saveAs($this->docsFile);
         }
 
-        $this->security->generate($this->docsFile);
+        if (! $this->securityInBuild) {
+            $this->security->generate($this->docsFile);
+        }
 
         return $this;
     }

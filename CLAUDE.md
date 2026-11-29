@@ -34,7 +34,7 @@ composer run-script analyse
 2. `defineConstants()` — define PHP constants from config (usable in annotations)
 3. `scanFilesForDocumentation()` — swagger-php scans PHP files using `ReflectionAnalyser` + `AttributeAnnotationFactory`
 4. `populateServers()` — injects base path as a Server URL
-5. `saveJson()` — writes JSON, then `SecurityDefinitions::generate()` injects security schemes
+5. `saveJson()` — writes JSON, then `SecurityDefinitions::generate()` injects security schemes. In hybrid and spec mode on swagger-php 7.12+ the security config goes into the build as a document instead (`SecurityDefinitions::toDocument()`), ahead of `scanOptions.documents`
 6. `makeYamlCopy()` — optional YAML conversion via `symfony/yaml`
 
 Custom processors can be positioned relative to any existing processor via `scanOptions.processors` using `['class' => ..., 'after' => ...]` syntax. A `CustomGeneratorInterface` implementation can be provided via `scanOptions.generator_factory` to supply a pre-configured `OpenApi\Generator`.

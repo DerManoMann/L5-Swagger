@@ -8,6 +8,7 @@ use L5Swagger\ConfigFactory;
 use L5Swagger\Exceptions\L5SwaggerException;
 use L5Swagger\Generator;
 use L5Swagger\L5SwaggerServiceProvider;
+use OpenApi\Builder;
 use Orchestra\Testbench\TestCase as OrchestraTestCase;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\MockObject\Exception;
@@ -161,6 +162,50 @@ class TestCase extends OrchestraTestCase
         }
 
         return $docs.DIRECTORY_SEPARATOR.$config['paths']['docs_yaml'];
+    }
+
+    /**
+     * Replace the default documentation's scan options, and optionally its paths and other settings, and rebuild the generator.
+     *
+     * @param  array<string,mixed>  $scanOptions
+     * @param  array<string,mixed>  $overrides
+     */
+    protected function setScanOptions(array $scanOptions, ?string $annotations = null, ?string $base = null, array $overrides = []): void
+    {
+        $cfg = array_replace(config('l5-swagger.documentations.default'), $overrides);
+        $cfg['scanOptions'] = $scanOptions;
+        if ($annotations !== null) {
+            $cfg['paths']['annotations'] = $annotations;
+        }
+        if ($base !== null) {
+            $cfg['paths']['base'] = $base;
+        }
+
+        config(['l5-swagger' => [
+            'default' => 'default',
+            'documentations' => ['default' => $cfg],
+            'defaults' => config('l5-swagger.defaults'),
+        ]]);
+
+        $this->makeGenerator();
+    }
+
+    /**
+     * Whether the installed swagger-php adds documents as the `documents` scan option needs.
+     */
+    protected function supportsDocuments(): bool
+    {
+        return (new \ReflectionClass(Builder::class))->hasMethod('addDocumentRoot');
+    }
+
+    /**
+     * Skip the test unless the installed swagger-php adds documents as the `documents` scan option needs.
+     */
+    protected function requireDocumentSupport(): void
+    {
+        if (! $this->supportsDocuments()) {
+            $this->markTestSkipped('Needs zircote/swagger-php 7.12 or later');
+        }
     }
 
     /**

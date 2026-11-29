@@ -9,11 +9,11 @@ use OpenApi\Specification\ComponentName;
 use OpenApi\Utils\PipeInterface;
 
 /**
- * Keeps the security schemes the l5-swagger `security` setting names.
+ * Keeps the named security schemes from swagger-php's `Cleanup`.
  *
- * SecurityDefinitions adds that setting to the saved documentation, after the build, so swagger-php's
- * `Cleanup` sees nothing referencing those schemes and removes them. This marks them to be kept
- * instead. Runs in hybrid and spec mode, before `Cleanup`.
+ * `Cleanup` removes a scheme nothing in the build references. A scheme the l5-swagger configuration
+ * declares, or one its `security` setting names when that setting is added to the saved file after
+ * the build, is wanted all the same. Runs in hybrid and spec mode, before `Cleanup`.
  *
  * @implements PipeInterface<Specification>
  */

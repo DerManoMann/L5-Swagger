@@ -1,0 +1,6 @@
+openapi: 3.1.0
+info:
+  title: Ignored, the attributes set the info
+  version: 0.0.0
+externalDocs:
+  url: https://base.test

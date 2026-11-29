@@ -778,6 +778,149 @@ class GeneratorTest extends TestCase
         $this->generator->generateDocs();
     }
 
+    public function testDocumentsAreAddedInOrder(): void
+    {
+        $this->requireDocumentSupport();
+        $this->setAnnotationsPath();
+        $this->setScanOptions(
+            [
+                'mode' => 'spec',
+                'documents' => [
+                    __DIR__.'/../storage/documents/base.yaml',
+                    ['externalDocs' => ['url' => 'https://later.test']],
+                ],
+            ],
+            __DIR__.'/../storage/annotations/Spec'
+        );
+
+        $this->generator->generateDocs();
+
+        $document = json_decode((string) file_get_contents($this->jsonDocsFile()), true);
+
+        // The attributes win over every document, and a later document over an earlier one.
+        $this->assertSame('L5 Spec', $document['info']['title']);
+        $this->assertSame(['url' => 'https://later.test'], $document['externalDocs']);
+    }
+
+    public function testARelativeDocumentPathIsTakenFromTheBasePath(): void
+    {
+        $this->requireDocumentSupport();
+        $this->setAnnotationsPath();
+        app()->setBasePath(dirname(__DIR__));
+        $this->setScanOptions(
+            ['mode' => 'spec', 'documents' => ['storage/documents/base.yaml']],
+            __DIR__.'/../storage/annotations/Spec'
+        );
+
+        $this->generator->generateDocs();
+
+        $document = json_decode((string) file_get_contents($this->jsonDocsFile()), true);
+
+        $this->assertSame(['url' => 'https://base.test'], $document['externalDocs']);
+    }
+
+    public function testDocumentsApplyToBuilderFactory(): void
+    {
+        $this->requireDocumentSupport();
+        $this->setAnnotationsPath();
+        $this->setScanOptions(
+            [
+                'builder_factory' => new class implements CustomBuilderInterface
+                {
+                    public function create(): Builder
+                    {
+                        return (new Builder())->setMode(Mode::SPEC);
+                    }
+                },
+                'documents' => [['externalDocs' => ['url' => 'https://document.test']]],
+            ],
+            __DIR__.'/../storage/annotations/Spec'
+        );
+
+        $this->generator->generateDocs();
+
+        $document = json_decode((string) file_get_contents($this->jsonDocsFile()), true);
+
+        $this->assertSame(['url' => 'https://document.test'], $document['externalDocs']);
+    }
+
+    public function testDocumentsRequireHybridOrSpecMode(): void
+    {
+        $this->requireDocumentSupport();
+        $this->setScanOptions(['mode' => 'classic', 'documents' => [['externalDocs' => ['url' => 'https://document.test']]]]);
+
+        $this->expectException(L5SwaggerException::class);
+        $this->expectExceptionMessage('`hybrid` or `spec`');
+
+        $this->generator->generateDocs();
+    }
+
+    public function testDocumentsMustBeAList(): void
+    {
+        $this->setScanOptions(['mode' => 'spec', 'documents' => 'openapi.yaml']);
+
+        $this->expectException(L5SwaggerException::class);
+        $this->expectExceptionMessage('must be a list');
+
+        $this->generator->generateDocs();
+    }
+
+    public function testASingleDocumentIsNotAList(): void
+    {
+        $this->setScanOptions(['mode' => 'spec', 'documents' => ['openapi' => '3.1.0']]);
+
+        $this->expectException(L5SwaggerException::class);
+        $this->expectExceptionMessage('must be a list');
+
+        $this->generator->generateDocs();
+    }
+
+    public function testDocumentsRequireABuilderFactoryInHybridOrSpecMode(): void
+    {
+        $this->requireDocumentSupport();
+        $this->setAnnotationsPath();
+        $this->setScanOptions([
+            'builder_factory' => new class implements CustomBuilderInterface
+            {
+                public function create(): Builder
+                {
+                    return (new Builder())->setMode(Mode::CLASSIC);
+                }
+            },
+            'documents' => [['externalDocs' => ['url' => 'https://document.test']]],
+        ]);
+
+        $this->expectException(L5SwaggerException::class);
+        $this->expectExceptionMessage('`hybrid` or `spec`');
+
+        $this->generator->generateDocs();
+    }
+
+    public function testADocumentMustBeAPathOrAnArray(): void
+    {
+        $this->requireDocumentSupport();
+        $this->setScanOptions(['mode' => 'spec', 'documents' => [42]]);
+
+        $this->expectException(L5SwaggerException::class);
+        $this->expectExceptionMessage('file path or an array, got int');
+
+        $this->generator->generateDocs();
+    }
+
+    public function testDocumentsRequireSwaggerPhp712(): void
+    {
+        if ($this->supportsDocuments()) {
+            $this->markTestSkipped('Only before zircote/swagger-php 7.12');
+        }
+
+        $this->setScanOptions(['mode' => 'spec', 'documents' => [['externalDocs' => ['url' => 'https://document.test']]]]);
+
+        $this->expectException(L5SwaggerException::class);
+        $this->expectExceptionMessage('7.12');
+
+        $this->generator->generateDocs();
+    }
+
     public function testUnknownModeThrows(): void
     {
         $this->setAnnotationsPath();
@@ -787,32 +930,6 @@ class GeneratorTest extends TestCase
         $this->expectExceptionMessage('`reflection`');
 
         $this->generator->generateDocs();
-    }
-
-    /**
-     * Replace the default documentation's scan options, and optionally its paths and other settings, and rebuild the generator.
-     *
-     * @param  array<string,mixed>  $scanOptions
-     * @param  array<string,mixed>  $overrides
-     */
-    protected function setScanOptions(array $scanOptions, ?string $annotations = null, ?string $base = null, array $overrides = []): void
-    {
-        $cfg = array_replace(config('l5-swagger.documentations.default'), $overrides);
-        $cfg['scanOptions'] = $scanOptions;
-        if ($annotations !== null) {
-            $cfg['paths']['annotations'] = $annotations;
-        }
-        if ($base !== null) {
-            $cfg['paths']['base'] = $base;
-        }
-
-        config(['l5-swagger' => [
-            'default' => 'default',
-            'documentations' => ['default' => $cfg],
-            'defaults' => config('l5-swagger.defaults'),
-        ]]);
-
-        $this->makeGenerator();
     }
 
     /**

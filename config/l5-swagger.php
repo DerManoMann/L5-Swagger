@@ -139,6 +139,26 @@ return [
             'plugins' => [],
 
             /**
+             * OpenAPI documents to build on, in order: a JSON or YAML file, or a document as an array.
+             * A relative path is taken from the application's base path. An array without an `openapi`
+             * field is read as OpenAPI 3.1.
+             *
+             * A document can hold a whole base document or a fragment, such as a few schemas or tags.
+             * The attributes win over every document, and a later document wins over an earlier one.
+             * A root field is taken whole, from the first source that sets it: with `paths.base` set,
+             * the base path server is the build's `servers`, and a document's servers are not used.
+             * Requires the `hybrid` or `spec` mode and zircote/swagger-php 7.12 or later.
+             *
+             * 'documents' => [
+             *     'docs/openapi-base.yaml',
+             *     ['externalDocs' => ['url' => 'https://example.com/docs']],
+             * ],
+             *
+             * @link https://zircote.github.io/swagger-php/guide/cookbook.html#add-a-hand-written-document
+             */
+            'documents' => [],
+
+            /**
              * Optional CustomGeneratorInterface implementation that creates an OpenApi\Generator instance.
              * Use this to provide a custom pre-configured generator.
              * Accepts an instance or a class name (FQCN) implementing the interface.
@@ -231,6 +251,10 @@ return [
 
         /*
          * API security definitions. Will be generated into documentation file.
+         *
+         * In `hybrid` and `spec` mode with zircote/swagger-php 7.12 or later these settings are read as
+         * the first document, before `scanOptions.documents`. The schemes declared here are always kept.
+         * The `security` requirements apply only when the attributes declare none.
         */
         'securityDefinitions' => [
             'securitySchemes' => [
@@ -239,21 +263,24 @@ return [
                  */
                 /*
                 'api_key_security_example' => [ // Unique name of security
-                    'type' => 'apiKey', // The type of the security scheme. Valid values are "basic", "apiKey" or "oauth2".
+                    'type' => 'apiKey', // The type of the security scheme. Valid values are "apiKey", "http", "oauth2" or "openIdConnect".
                     'description' => 'A short description for security scheme',
                     'name' => 'api_key', // The name of the header or query parameter to be used.
-                    'in' => 'header', // The location of the API key. Valid values are "query" or "header".
+                    'in' => 'header', // The location of the API key. Valid values are "query", "header" or "cookie".
                 ],
                 'oauth2_security_example' => [ // Unique name of security
-                    'type' => 'oauth2', // The type of the security scheme. Valid values are "basic", "apiKey" or "oauth2".
+                    'type' => 'oauth2', // The type of the security scheme. Valid values are "apiKey", "http", "oauth2" or "openIdConnect".
                     'description' => 'A short description for oauth2 security scheme.',
-                    'flow' => 'implicit', // The flow used by the OAuth2 security scheme. Valid values are "implicit", "password", "application" or "accessCode".
-                    'authorizationUrl' => 'http://example.com/auth', // The authorization URL to be used for (implicit/accessCode)
-                    //'tokenUrl' => 'http://example.com/auth' // The authorization URL to be used for (password/application/accessCode)
-                    'scopes' => [
-                        'read:projects' => 'read your projects',
-                        'write:projects' => 'modify projects in your account',
-                    ]
+                    'flows' => [ // One entry per flow. Valid keys are "implicit", "password", "clientCredentials" or "authorizationCode".
+                        'implicit' => [
+                            'authorizationUrl' => 'http://example.com/auth', // For implicit and authorizationCode.
+                            //'tokenUrl' => 'http://example.com/token', // For password, clientCredentials and authorizationCode.
+                            'scopes' => [
+                                'read:projects' => 'read your projects',
+                                'write:projects' => 'modify projects in your account',
+                            ],
+                        ],
+                    ],
                 ],
                 */
 

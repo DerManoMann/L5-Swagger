@@ -9,7 +9,7 @@ use Illuminate\Support\Collection;
 class SecurityDefinitions
 {
     /**
-     * @param  array<string,mixed>  $schemasConfig
+     * @param  array<int|string,mixed>  $schemasConfig
      * @param  array<int|string,mixed>  $securityConfig
      */
     public function __construct(
@@ -48,6 +48,71 @@ class SecurityDefinitions
     }
 
     /**
+     * The settings as an OpenAPI document, or null when both are empty.
+     *
+     * The `security` setting becomes the document's requirements, one per non-empty entry, a single
+     * map of scheme names to scopes counting as one. Empty schemes and requirements are left out.
+     *
+     * @param  string  $version  The document's `openapi` version.
+     * @return array<string,mixed>|null
+     */
+    public function toDocument(string $version): ?array
+    {
+        $schemes = $this->schemes();
+
+        $requirements = [];
+        $map = [];
+        foreach ($this->securityConfig as $key => $cfg) {
+            if (is_string($key)) {
+                $map[$key] = $cfg;
+            } elseif (is_array($cfg) && $cfg !== []) {
+                $requirements[] = $cfg;
+            }
+        }
+        if ($map !== []) {
+            $requirements[] = $map;
+        }
+
+        if ($schemes === [] && $requirements === []) {
+            return null;
+        }
+
+        $document = ['openapi' => $version];
+        if ($schemes !== []) {
+            $document['components'] = ['securitySchemes' => $schemes];
+        }
+        if ($requirements !== []) {
+            $document['security'] = $requirements;
+        }
+
+        return $document;
+    }
+
+    /**
+     * The names of the schemes the `securitySchemes` setting declares.
+     *
+     * @return list<string>
+     */
+    public function declaredSchemes(): array
+    {
+        return array_keys($this->schemes());
+    }
+
+    /**
+     * The `securitySchemes` setting without its empty entries.
+     *
+     * @return array<string,array<string,mixed>>
+     */
+    private function schemes(): array
+    {
+        return array_filter(
+            $this->schemasConfig,
+            static fn (mixed $scheme, int|string $name): bool => is_string($name) && is_array($scheme) && $scheme !== [],
+            ARRAY_FILTER_USE_BOTH
+        );
+    }
+
+    /**
      * The security scheme names the `security` setting refers to.
      *
      * The setting takes a list of requirements, each a map of scheme names to scopes, or a single
@@ -74,7 +139,7 @@ class SecurityDefinitions
      * Inject security schemes settings.
      *
      * @param  Collection<int|string, mixed>  $documentation  The parse json
-     * @param  array<string,mixed>  $config  The securityScheme settings from l5-swagger
+     * @param  array<int|string,mixed>  $config  The securityScheme settings from l5-swagger
      * @return Collection<int|string, mixed>
      */
     protected function injectSecuritySchemes(Collection $documentation, array $config): Collection
